@@ -1,0 +1,1244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Drone Portrait — your photo as a live drone show</title>
+<style>
+  :root {
+    --glass: rgba(18, 22, 38, 0.55);
+    --glass-strong: rgba(14, 18, 32, 0.86);
+    --stroke: rgba(255, 255, 255, 0.12);
+    --text: #e9edf7;
+    --muted: #8f99b3;
+    --accent: #8fd0ff;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: #02030a; color: var(--text); overflow: hidden;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #sky { z-index: 0; }
+  #drones { z-index: 1; }
+  .hidden { display: none !important; }
+
+  .glass {
+    background: var(--glass);
+    border: 1px solid var(--stroke);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+
+  /* Welcome */
+  .welcome-screen { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 24px; }
+  .welcome-card { max-width: 520px; width: 100%; padding: 36px 34px 30px; border-radius: 28px; text-align: center; }
+  .eyebrow { font-family: var(--mono); font-size: 11px; letter-spacing: .28em; color: var(--accent); text-transform: uppercase; }
+  .welcome-card h1 { font-size: clamp(26px, 4.6vw, 36px); line-height: 1.12; margin: 14px 0 12px; font-weight: 700; letter-spacing: -0.02em; }
+  .welcome-card p { color: var(--muted); font-size: 15px; line-height: 1.55; }
+  .actions { display: flex; gap: 10px; justify-content: center; margin-top: 26px; flex-wrap: wrap; }
+  .btn { appearance: none; border: 1px solid var(--stroke); border-radius: 999px; padding: 12px 22px;
+    font: 600 14px/1 inherit; font-family: inherit; color: var(--text); background: rgba(255,255,255,.06); cursor: pointer;
+    transition: transform .15s ease, background .15s ease, border-color .15s ease; }
+  .btn:hover { background: rgba(255,255,255,.12); transform: translateY(-1px); }
+  .btn.primary { background: linear-gradient(180deg, #a9dcff, #6fb6f5); color: #04122a; border-color: transparent; }
+  .btn.primary:hover { background: linear-gradient(180deg, #c2e6ff, #86c3f7); }
+  .btn.small { padding: 8px 14px; font-size: 12px; }
+  .fine { margin-top: 18px; font-size: 12px; color: #6b7590; }
+  kbd { font-family: var(--mono); font-size: 11px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--stroke); background: rgba(255,255,255,.05); }
+
+  /* Drop overlay */
+  .drop-overlay { position: fixed; inset: 14px; z-index: 20; border: 2px dashed rgba(143, 208, 255, .7); border-radius: 26px;
+    background: rgba(5, 12, 30, .72); display: grid; place-items: center; pointer-events: none; }
+  .drop-overlay span { font-size: 20px; font-weight: 600; color: var(--accent); }
+
+  /* Variant switcher */
+  .variant-switcher { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 6;
+    display: flex; gap: 4px; padding: 4px; border-radius: 999px; }
+  .variant-pill { appearance: none; border: 0; background: transparent; color: var(--muted); cursor: pointer;
+    font: 600 12px/1 inherit; font-family: inherit; padding: 8px 14px; border-radius: 999px; transition: all .15s ease; }
+  .variant-pill:hover { color: var(--text); }
+  .variant-pill.active { background: rgba(255,255,255,.14); color: var(--text); }
+
+  /* HUD */
+  .hud { position: fixed; top: 20px; left: 22px; z-index: 6; font-family: var(--mono); font-size: 11px;
+    letter-spacing: .12em; color: var(--muted); text-transform: uppercase; line-height: 1.7; pointer-events: none; }
+  .hud .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #ff5d5d; margin-right: 8px;
+    box-shadow: 0 0 10px #ff5d5d; animation: blink 1.4s infinite; vertical-align: 1px; }
+  @keyframes blink { 50% { opacity: .25; } }
+
+  /* Control bar */
+  .control-bar { position: fixed; bottom: calc(18px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+    z-index: 6; display: flex; gap: 4px; padding: 6px; border-radius: 999px; }
+  .ctrl-btn { appearance: none; border: 0; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center;
+    background: transparent; color: var(--text); cursor: pointer; transition: background .15s ease, transform .15s ease; position: relative; }
+  .ctrl-btn:hover { background: rgba(255,255,255,.12); }
+  .ctrl-btn:active { transform: scale(.94); }
+  .ctrl-btn.on { background: rgba(143,208,255,.2); color: var(--accent); }
+  .ctrl-btn:focus-visible, .btn:focus-visible, .variant-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .ctrl-btn .tip { position: absolute; bottom: 58px; left: 50%; transform: translateX(-50%); white-space: nowrap;
+    font-size: 11px; padding: 5px 9px; border-radius: 8px; background: var(--glass-strong); border: 1px solid var(--stroke);
+    opacity: 0; pointer-events: none; transition: opacity .15s ease; }
+  .ctrl-btn:hover .tip { opacity: 1; }
+  .sep { width: 1px; margin: 10px 4px; background: var(--stroke); }
+
+  /* Name popover */
+  .name-popover { position: fixed; bottom: calc(86px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); z-index: 7;
+    padding: 10px; border-radius: 18px; display: flex; gap: 8px; align-items: center; }
+  .name-popover input { width: 230px; background: rgba(0,0,0,.35); border: 1px solid var(--stroke); border-radius: 12px;
+    color: var(--text); font: 600 15px/1 inherit; font-family: inherit; padding: 11px 13px; outline: none; letter-spacing: .04em; }
+  .name-popover input:focus { border-color: rgba(143,208,255,.6); }
+  .name-popover .btn { padding: 11px 16px; }
+
+  /* ASCII portrait panel */
+  .ascii-panel { position: fixed; z-index: 7; top: 70px; bottom: calc(92px + env(safe-area-inset-bottom)); left: 50%;
+    transform: translateX(-50%); width: min(94vw, 1100px); border-radius: 22px; display: flex; flex-direction: column;
+    background: var(--glass-strong); }
+  .ascii-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px 8px 20px; }
+  .ascii-head span { font-family: var(--mono); font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: var(--accent); }
+  .ascii-head div { display: flex; gap: 6px; }
+  .ascii-body { flex: 1; min-height: 0; display: grid; place-items: center; padding: 6px 16px 16px; overflow: hidden; }
+  .ascii-body pre { font-family: var(--mono); line-height: 1; letter-spacing: 0; white-space: pre; user-select: text; }
+
+  /* Toast */
+  .toast { position: fixed; bottom: calc(92px + env(safe-area-inset-bottom)); left: 50%; transform: translate(-50%, 8px);
+    z-index: 8; padding: 10px 16px; border-radius: 12px; font-size: 13px; opacity: 0; transition: all .25s ease; pointer-events: none; }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (max-width: 560px) {
+    .ctrl-btn { width: 40px; height: 40px; }
+    .hud { display: none; }
+    .variant-pill { padding: 8px 11px; }
+  }
+</style>
+</head>
+<body>
+  <canvas id="sky" aria-hidden="true"></canvas>
+  <canvas id="drones" role="img" aria-label="Drone show forming a portrait in the night sky"></canvas>
+
+  <div id="welcome-screen" class="welcome-screen">
+    <div class="welcome-card glass">
+      <div class="eyebrow">ASCII · Night sky · Drone swarm</div>
+      <h1>Your photo, drawn across the sky by a drone swarm</h1>
+      <p>Upload a portrait. Thousands of light drones take off from the launch pad and fly into formation to draw it in the night sky. You also get an ASCII version of the portrait to copy or save.</p>
+      <div class="actions">
+        <button type="button" class="btn primary" id="welcome-upload">Upload a photo</button>
+        <button type="button" class="btn" id="welcome-demo">Try a demo</button>
+      </div>
+      <div class="fine">You can also drop or paste an image. Your photo stays on this device.</div>
+    </div>
+  </div>
+
+  <!-- Drop overlay shown while dragging an image over the page -->
+  <div id="drop-overlay" class="drop-overlay hidden">
+    <span>Drop photo to launch the drone show</span>
+  </div>
+
+  <!-- Portrait variant switcher pill (shown once a show is running) -->
+  <div id="variant-switcher" class="variant-switcher glass hidden" role="group" aria-label="Portrait style">
+    <button type="button" class="variant-pill active" data-variant-index="0">Classic</button>
+    <button type="button" class="variant-pill" data-variant-index="1">Spectrum</button>
+    <button type="button" class="variant-pill" data-variant-index="2">Ice</button>
+    <button type="button" class="variant-pill" data-variant-index="3">Ember</button>
+  </div>
+
+  <div id="hud" class="hud hidden" aria-live="polite">
+    <div><span class="dot"></span><span id="hud-phase">Pre-flight check</span></div>
+    <div id="hud-stats"></div>
+  </div>
+
+  <!-- Name editor -->
+  <div id="name-popover" class="name-popover glass hidden">
+    <input id="name-input" type="text" maxlength="24" placeholder="Name to fly under the portrait" aria-label="Name" autocomplete="off">
+    <button type="button" class="btn primary" id="name-done">Fly it</button>
+  </div>
+
+  <!-- ASCII portrait -->
+  <div id="ascii-panel" class="ascii-panel glass hidden" role="dialog" aria-label="ASCII portrait">
+    <div class="ascii-head">
+      <span>ASCII portrait</span>
+      <div>
+        <button type="button" class="btn small" id="ascii-copy">Copy</button>
+        <button type="button" class="btn small" id="ascii-save">Save .txt</button>
+        <button type="button" class="btn small" id="ascii-close">Back to the sky</button>
+      </div>
+    </div>
+    <div class="ascii-body"><pre id="ascii-pre"></pre></div>
+  </div>
+
+  <div id="toast" class="toast glass" role="status"></div>
+
+  <!-- Bottom-centre glass pill control bar -->
+  <nav id="control-bar" class="control-bar glass hidden" aria-label="Show controls">
+    <button type="button" id="btn-variant" class="ctrl-btn" title="Switch style (V)" aria-label="Switch style">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor" aria-hidden="true"><path d="M12 3a9 9 0 0 0 0 18c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c2.760 0 5-2.24 5-5 0-4.42-4.03-8-9-8zm-5.5 9c-.83 0-1.5-.67-1.5-1.5S5.670 9 6.5 9 8 9.67 8 10.5 7.33 12 6.5 12zm3-4C8.67 8 8 7.33 8 6.5S8.67 5 9.5 5s1.5.67 1.5 1.5S10.33 8 9.5 8zm5 0c-.83 0-1.5-.67-1.5-1.5S13.67 5 14.5 5s1.5.67 1.5 1.5S15.33 8 14.5 8zm3 4c-.83 0-1.5-.67-1.5-1.5S16.67 9 17.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/></svg>
+      <span class="tip">Style <kbd>V</kbd></span>
+    </button>
+    <button type="button" id="btn-photo" class="ctrl-btn" title="Choose photo (U)" aria-label="Choose photo">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor" aria-hidden="true"><path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg>
+      <span class="tip">New photo <kbd>U</kbd></span>
+    </button>
+    <button type="button" id="btn-name" class="ctrl-btn" title="Edit name (N)" aria-label="Edit name">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
+      <span class="tip">Name <kbd>N</kbd></span>
+    </button>
+    <button type="button" id="btn-ascii" class="ctrl-btn" title="ASCII portrait (A)" aria-label="Show ASCII portrait">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor" aria-hidden="true"><path d="M9.4 16.6 4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0 4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z"/></svg>
+      <span class="tip">ASCII portrait <kbd>A</kbd></span>
+    </button>
+    <div class="sep" aria-hidden="true"></div>
+    <button type="button" id="btn-replay" class="ctrl-btn" title="Replay show (R)" aria-label="Replay show">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor" aria-hidden="true"><path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/></svg>
+      <span class="tip">Replay <kbd>R</kbd></span>
+    </button>
+    <button type="button" id="btn-save" class="ctrl-btn" title="Save image (S)" aria-label="Save image">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor" aria-hidden="true"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
+      <span class="tip">Save PNG <kbd>S</kbd></span>
+    </button>
+  </nav>
+
+  <input id="file-input" type="file" accept="image/*" hidden>
+
+<script>
+(() => {
+  'use strict';
+
+  // ---------- Config ----------
+  const CHAR_ASPECT = 0.6;      // monospace cell width / line height (for the ASCII portrait)
+  const MIN_SPACING = 7;        // CSS px between neighbouring drones in formation
+  const VARIANTS = [
+    { name: 'Classic',  ramp: ' .:-=+*#%@',      palette: 'classic', nameColor: [1, 0.9, 0.74] },
+    { name: 'Spectrum', ramp: " .'`^\",:;Il!i><~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$", palette: 'image', nameColor: [1, 0.93, 0.78] },
+    { name: 'Ice',      ramp: ' .:-=+*#%@',      palette: 'ice',   nameColor: [0.85, 0.95, 1] },
+    { name: 'Ember',    ramp: ' .,:;i1tfLCG08@', palette: 'ember', nameColor: [1, 0.82, 0.5] },
+  ];
+  // Show timeline (seconds)
+  const T = {
+    preflight: 0.8, liftSpread: 1.6, liftDur: 1.4,  // take-off
+    globeIn: 2.0, globeHold: 2.6,                    // gather into a spinning globe, then spin
+    unfold: 0.9, flyDur: 2.8,                        // globe breaks apart into the portrait
+    morphSpread: 1.0, morphDur: 2.6,
+  };
+  const GLOBE_START = T.preflight + T.liftSpread + T.liftDur * 0.85; // last drone starts heading to the globe
+  const GLOBE_END = GLOBE_START + T.globeIn + T.globeHold;            // globe complete + spin, then unfold
+  const LAUNCH_END = GLOBE_END + T.unfold + T.flyDur;
+  const MORPH_END = T.morphSpread + T.morphDur;
+
+  // ---------- DOM ----------
+  const $ = (s) => document.querySelector(s);
+  const skyCanvas = $('#sky');
+  const sky = skyCanvas.getContext('2d');
+  const glCanvas = $('#drones');
+  const gl = glCanvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: true });
+  const ui = {
+    welcome: $('#welcome-screen'), drop: $('#drop-overlay'), switcher: $('#variant-switcher'),
+    bar: $('#control-bar'), hud: $('#hud'), hudPhase: $('#hud-phase'), hudStats: $('#hud-stats'),
+    popover: $('#name-popover'), nameInput: $('#name-input'), toast: $('#toast'), file: $('#file-input'),
+    ascii: $('#ascii-panel'), asciiPre: $('#ascii-pre'), asciiBtn: $('#btn-ascii'),
+  };
+  const MONO = getComputedStyle(document.documentElement).getPropertyValue('--mono').trim();
+
+  const state = {
+    source: null,            // HTMLImageElement or canvas
+    name: '',
+    variant: 0,
+    start: 0,                // performance.now() at show start
+    mode: 0,                 // 0 = launch from ground, 1 = morph from previous formation
+    count: 0,
+    pointSize: 8,
+    prevTargets: null,       // Float32Array of last formation (sorted by x)
+    meta: null,
+    ascii: '',
+    dpr: 1, W: 0, H: 0,
+    stars: [],
+  };
+
+  // ---------- Toast ----------
+  let toastTimer;
+  function toast(msg, ms = 2600) {
+    ui.toast.textContent = msg;
+    ui.toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => ui.toast.classList.remove('show'), ms);
+  }
+
+  if (!gl) {
+    ui.welcome.querySelector('p').textContent = 'This browser has WebGL turned off, and the drone show needs it. Try a recent Chrome, Edge, Firefox or Safari.';
+    ui.welcome.querySelector('.actions').remove();
+    return;
+  }
+
+  // ---------- WebGL: drones ----------
+  const VS = `
+    precision highp float;
+    attribute vec2 a_start;
+    attribute vec2 a_target;
+    attribute vec3 a_color;
+    attribute vec3 a_rand;      // x: launch order 0..1, y: random 0..1, z: size factor
+    attribute vec3 a_sphere;    // unit vector: this drone's slot on the globe
+    attribute float a_depth;    // 0..1, how far this drone stands out toward the viewer in the portrait
+    uniform float u_time, u_mode, u_size, u_dpr;
+    uniform vec2 u_res;
+    uniform float u_preflight, u_liftSpread, u_liftDur, u_flyDur, u_morphSpread, u_morphDur;
+    uniform float u_globeIn, u_globeEnd, u_unfold;
+    uniform vec3 u_globe;       // xy: centre (device px), z: radius
+    varying vec3 v_color;
+    varying float v_alpha;
+    float easeIO(float t) { return t < .5 ? 4.*t*t*t : 1. - pow(-2.*t + 2., 3.) / 2.; }
+    vec2 bez(vec2 a, vec2 c, vec2 b, float f) { return mix(mix(a, c, f), mix(c, b, f), f); }
+
+    // Rotate the slot around the vertical axis (spinning faster then easing), tilt, project.
+    vec3 globePos(vec3 v, float t) {
+      float ang = t * 1.1 + .35 * sin(t * .5);
+      float c = cos(ang), s = sin(ang);
+      vec3 r = vec3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);
+      float tl = .38, ct = cos(tl), st = sin(tl);
+      r = vec3(r.x, ct * r.y - st * r.z, st * r.y + ct * r.z);
+      float persp = 2.4 / (2.4 + r.z);
+      return vec3(u_globe.xy + r.xy * u_globe.z * persp, r.z);
+    }
+
+    void main() {
+      float d = a_rand.x, s = a_rand.y;
+      bool launch = u_mode < .5;
+      vec2 p;
+      float lift = 1., fly = 0., globeVis = 0., depth = 0.;
+
+      if (launch) {
+        // 1. vertical take-off from the pad
+        float tLift0 = u_preflight + d * u_liftSpread;
+        lift = clamp((u_time - tLift0) / u_liftDur, 0., 1.);
+        vec2 liftPt = vec2(a_start.x + (s - .5) * 14. * u_dpr, a_start.y - u_res.y * (.12 + .14 * s));
+        // 2. gather into a spinning globe
+        float tG0 = tLift0 + u_liftDur * .85;
+        float gIn = clamp((u_time - tG0) / u_globeIn, 0., 1.);
+        vec3 gp = globePos(a_sphere, u_time);
+        // 3. globe breaks apart into the portrait
+        float tF0 = u_globeEnd + s * u_unfold;
+        fly = clamp((u_time - tF0) / u_flyDur, 0., 1.);
+        if (fly > 0.) {
+          float f = easeIO(fly);
+          vec2 out_ = (gp.xy - u_globe.xy) * .45;
+          p = bez(gp.xy, mix(gp.xy, a_target, .5) + out_, a_target, f);
+        } else if (gIn > 0.) {
+          float f = easeIO(gIn);
+          vec2 ctrl = mix(liftPt, gp.xy, .5) + vec2((s - .5) * u_res.x * .25, -u_res.y * .12);
+          p = bez(liftPt, ctrl, gp.xy, f);
+        } else {
+          p = mix(a_start, liftPt, 1. - pow(1. - lift, 3.));
+        }
+        globeVis = smoothstep(0., .6, gIn) * (1. - smoothstep(0., .45, fly));
+        depth = (gp.z + 1.) * .5;  // 0 = front, 1 = back
+      } else {
+        float tFly0 = d * u_morphSpread;
+        fly = clamp((u_time - tFly0) / u_morphDur, 0., 1.);
+        float f = easeIO(fly);
+        vec2 ctrl = mix(a_start, a_target, .5) + vec2((s - .5) * u_res.x * .12, -u_res.y * .08);
+        p = bez(a_start, ctrl, a_target, f);
+      }
+
+      float airborne = step(.0001, lift);
+      float arrived = smoothstep(.97, 1., fly);
+      float amp = mix(2.5, .6, arrived) * u_dpr * (1. - globeVis * .8);
+      p += vec2(sin(u_time * 1.7 + s * 61.), cos(u_time * 1.3 + s * 47.)) * amp * airborne;
+
+      // 3D portrait: drones sit at different depths and the whole formation slowly sways
+      float form = smoothstep(.5, 1., fly);
+      float zNear = 0.;
+      if (form > 0.) {
+        vec2 rel = p - u_globe.xy;
+        float Z = -a_depth * u_globe.z * .35;           // negative = toward the viewer
+        float ay = .09 * sin(u_time * .35) * form;      // yaw (side to side)
+        float ax = .02 * sin(u_time * .27 + 1.) * form; // gentle nod
+        float cy = cos(ay), sy = sin(ay), cx = cos(ax), sx = sin(ax);
+        float X = rel.x * cy + Z * sy;
+        float Z1 = -rel.x * sy + Z * cy;
+        float Y = rel.y * cx - Z1 * sx;
+        float Z2 = (rel.y * sx + Z1 * cx) * form;
+        float F = u_res.y * 1.3;
+        p = u_globe.xy + vec2(X, Y) * (F / (F + Z2));
+        zNear = clamp(-Z2 / (u_globe.z * .35), -1., 1.) * .6;
+      }
+
+      // shimmer sweep once the picture is complete
+      float sh = 0.;
+      float settled = launch ? ${LAUNCH_END.toFixed(2)} + 1. : ${MORPH_END.toFixed(2)} + 1.;
+      if (u_time > settled) {
+        float ph = fract((u_time - settled) / 6.) * 1.8 - .4;
+        float diag = a_target.x / u_res.x * .7 + a_target.y / u_res.y * .3;
+        sh = exp(-pow(diag - ph, 2.) * 70.) * arrived;
+      }
+
+      float tw = .85 + .15 * sin(u_time * 3. + s * 90.);
+      vec3 padCol = mix(vec3(1., .25, .2), vec3(.3, 1., .45), step(.5, fract(s * 7.)));
+      float blink = step(.5, fract(u_time * 1.2 + s));
+      vec3 flight = vec3(.85, .92, 1.);
+      vec3 col = airborne > .5 ? mix(flight, a_color, smoothstep(.45, 1., fly)) : padCol;
+      // globe: far side dimmer, near side brighter
+      float depthB = mix(1., mix(1.15, .28, depth), globeVis);
+      v_color = col * (tw + sh * 1.4) * depthB * (1. + .22 * zNear);
+      v_alpha = airborne > .5 ? 1. : .25 + .55 * blink;
+
+      vec2 clip = p / u_res * 2. - 1.;
+      gl_Position = vec4(clip.x, -clip.y, 0., 1.);
+      float sizeF = mix(1., a_rand.z, smoothstep(.6, 1., fly));
+      float depthS = mix(1., mix(1.2, .65, depth), globeVis);
+      gl_PointSize = airborne > .5
+        ? u_size * mix(.75, 1., fly) * sizeF * depthS * (1. + .18 * zNear) * (1. + sh * .35)
+        : max(2., u_size * .35);
+    }`;
+  const FS = `
+    precision mediump float;
+    varying vec3 v_color;
+    varying float v_alpha;
+    void main() {
+      float d = length(gl_PointCoord - .5);
+      if (d > .5) discard;
+      float core = smoothstep(.24, .04, d);
+      float halo = exp(-d * d * 16.) * .42;
+      float a = (core + halo) * v_alpha;
+      gl_FragColor = vec4(min(vec3(1.), v_color * (1. + core * .6)) * a, a);
+    }`;
+
+  // ---------- WebGL: trail fade quad ----------
+  const FADE_VS = `attribute vec2 a_pos; void main() { gl_Position = vec4(a_pos, 0., 1.); }`;
+  const FADE_FS = `precision mediump float; uniform float u_fade; void main() { gl_FragColor = vec4(0., 0., 0., u_fade); }`;
+
+  function compile(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    return sh;
+  }
+  function program(vs, fs) {
+    const p = gl.createProgram();
+    gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    return p;
+  }
+  const prog = program(VS, FS);
+  const fadeProg = program(FADE_VS, FADE_FS);
+
+  const loc = {};
+  ['a_start', 'a_target', 'a_color', 'a_rand', 'a_sphere', 'a_depth'].forEach((n) => (loc[n] = gl.getAttribLocation(prog, n)));
+  ['u_time', 'u_mode', 'u_size', 'u_dpr', 'u_res', 'u_preflight', 'u_liftSpread', 'u_liftDur', 'u_flyDur', 'u_morphSpread', 'u_morphDur', 'u_globeIn', 'u_globeEnd', 'u_unfold', 'u_globe']
+    .forEach((n) => (loc[n] = gl.getUniformLocation(prog, n)));
+  const fadeLoc = { a_pos: gl.getAttribLocation(fadeProg, 'a_pos'), u_fade: gl.getUniformLocation(fadeProg, 'u_fade') };
+
+  const STRIDE = 14; // start2 target2 color3 rand3 sphere3 depth1
+  const droneBuf = gl.createBuffer();
+  const quadBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+
+  gl.useProgram(prog);
+  gl.uniform1f(loc.u_preflight, T.preflight);
+  gl.uniform1f(loc.u_liftSpread, T.liftSpread);
+  gl.uniform1f(loc.u_liftDur, T.liftDur);
+  gl.uniform1f(loc.u_flyDur, T.flyDur);
+  gl.uniform1f(loc.u_morphSpread, T.morphSpread);
+  gl.uniform1f(loc.u_morphDur, T.morphDur);
+  gl.uniform1f(loc.u_globeIn, T.globeIn);
+  gl.uniform1f(loc.u_globeEnd, GLOBE_END);
+  gl.uniform1f(loc.u_unfold, T.unfold);
+  gl.enable(gl.BLEND);
+
+  function useDrones() {
+    gl.useProgram(prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, droneBuf);
+    const attr = (name, size, offset) => {
+      gl.enableVertexAttribArray(loc[name]);
+      gl.vertexAttribPointer(loc[name], size, gl.FLOAT, false, STRIDE * 4, offset * 4);
+    };
+    attr('a_start', 2, 0); attr('a_target', 2, 2); attr('a_color', 3, 4); attr('a_rand', 3, 7); attr('a_sphere', 3, 10); attr('a_depth', 1, 13);
+    gl.blendFunc(gl.ONE, gl.ONE); // additive light
+  }
+  function fadeTrails(amount) {
+    for (const n of ['a_start', 'a_target', 'a_color', 'a_rand', 'a_sphere', 'a_depth']) gl.disableVertexAttribArray(loc[n]);
+    gl.useProgram(fadeProg);
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+    gl.enableVertexAttribArray(fadeLoc.a_pos);
+    gl.vertexAttribPointer(fadeLoc.a_pos, 2, gl.FLOAT, false, 0, 0);
+    gl.uniform1f(fadeLoc.u_fade, amount);
+    gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA); // dest *= (1 - amount)
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.disableVertexAttribArray(fadeLoc.a_pos);
+  }
+
+  // ---------- Sizing ----------
+  function resizeCanvases() {
+    state.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    state.W = window.innerWidth;
+    state.H = window.innerHeight;
+    for (const c of [skyCanvas, glCanvas]) {
+      c.width = Math.round(state.W * state.dpr);
+      c.height = Math.round(state.H * state.dpr);
+    }
+    gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+    makeStars();
+    makeSkyline();
+  }
+
+  // ---------- City skyline (procedural, NYC-ish) ----------
+  function makeSkyline() {
+    const { W, H, dpr } = state;
+    const w = Math.round(W * dpr), h = Math.round(H * dpr);
+    const horizon = Math.round(h * 0.885);
+    const maxH = Math.min(h * 0.15, w * 0.13);
+    const c = document.createElement('canvas');
+    c.width = w; c.height = horizon;
+    const x = c.getContext('2d');
+    const beacons = [];
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    // taller cluster in the middle (Midtown) and on the right (Downtown)
+    const density = (u) => 0.35 + 0.65 * Math.max(Math.exp(-((u - 0.45) ** 2) / 0.02), 0.8 * Math.exp(-((u - 0.82) ** 2) / 0.008));
+
+    const layer = (fill, edge, scale, windows, minW, maxW) => {
+      let px = -rnd() * 20 * dpr;
+      while (px < w) {
+        const bw = (minW + rnd() * (maxW - minW)) * dpr;
+        const u = (px + bw / 2) / w;
+        const bh = maxH * scale * (0.18 + 0.82 * rnd() ** 1.6) * density(u);
+        const top = horizon - bh;
+        x.fillStyle = fill;
+        x.fillRect(px, top, bw, bh + 1);
+        const kind = rnd();
+        let roof = top;
+        if (kind < 0.22 && bh > maxH * 0.35) {
+          // setbacks (wedding-cake towers)
+          const s1 = bw * 0.7, s2 = bw * 0.42;
+          const h1 = bh * 0.12, h2 = bh * 0.1;
+          x.fillRect(px + (bw - s1) / 2, top - h1, s1, h1 + 1);
+          x.fillRect(px + (bw - s2) / 2, top - h1 - h2, s2, h2 + 1);
+          roof = top - h1 - h2;
+          if (rnd() < 0.7) { // antenna / spire
+            const sh = bh * (0.15 + rnd() * 0.2);
+            x.fillRect(px + bw / 2 - dpr, roof - sh, 2 * dpr, sh + 1);
+            roof -= sh;
+          }
+        } else if (kind < 0.3 && bh > maxH * 0.3) {
+          // pointed crown
+          const ch = bw * 0.9;
+          x.beginPath();
+          x.moveTo(px + bw * 0.12, top + 1); x.lineTo(px + bw / 2, top - ch); x.lineTo(px + bw * 0.88, top + 1);
+          x.closePath(); x.fill();
+          roof = top - ch;
+        } else if (kind < 0.45) {
+          // rooftop water tower / mechanical box
+          const tw = bw * 0.3;
+          x.fillRect(px + bw * (0.15 + rnd() * 0.5), top - tw * 0.6, tw, tw * 0.6 + 1);
+        }
+        if (edge) { x.fillStyle = edge; x.fillRect(px, top, dpr, bh); }
+        if (windows) {
+          const gx = 3.2 * dpr, gy = 4 * dpr;
+          for (let wy = top + gy; wy < horizon - gy; wy += gy) {
+            for (let wx = px + gx * 0.8; wx < px + bw - gx * 0.6; wx += gx) {
+              const r = rnd();
+              if (r < windows) {
+                const warm = rnd() < 0.75;
+                const a = 0.35 + rnd() * 0.55;
+                x.fillStyle = warm ? `rgba(255,205,120,${a})` : `rgba(200,225,255,${a})`;
+                x.fillRect(wx, wy, 1.3 * dpr, 1.6 * dpr);
+              }
+            }
+          }
+        }
+        if (roof < horizon - maxH * 0.55) beacons.push({ x: px + bw / 2, y: roof, p: rnd() * 6.28 });
+        px += bw + (rnd() < 0.15 ? rnd() * 6 * dpr : 0);
+      }
+    };
+    layer('#0c1230', null, 1.15, 0.05, 14, 34);                 // far layer, hazy
+    layer('#04050c', 'rgba(120,140,200,.08)', 0.95, 0.12, 10, 30); // near layer
+    state.skyline = { canvas: c, beacons: beacons.sort((a, b) => a.y - b.y).slice(0, 8), horizon };
+  }
+
+  function makeStars() {
+    const n = Math.round((state.W * state.H) / 4200);
+    state.stars = Array.from({ length: n }, () => ({
+      x: Math.random(), y: Math.pow(Math.random(), 1.4) * 0.86,
+      r: Math.random() * 1.1 + 0.25, a: Math.random() * 0.6 + 0.2,
+      f: Math.random() * 2 + 0.5, p: Math.random() * 6.28,
+    }));
+  }
+
+  // ---------- Sky ----------
+  function drawSky(t) {
+    const { W, H, dpr } = state;
+    const w = W * dpr, h = H * dpr;
+    const horizon = h * 0.885;
+    const g = sky.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#01020a');
+    g.addColorStop(0.55, '#050a1f');
+    g.addColorStop(0.885, '#0c1636');
+    g.addColorStop(0.886, '#04060f');
+    g.addColorStop(1, '#020309');
+    sky.fillStyle = g;
+    sky.fillRect(0, 0, w, h);
+
+    const hz = sky.createRadialGradient(w / 2, horizon, 0, w / 2, horizon, w * 0.6);
+    hz.addColorStop(0, 'rgba(70,110,200,0.16)');
+    hz.addColorStop(1, 'rgba(70,110,200,0)');
+    sky.fillStyle = hz;
+    sky.fillRect(0, 0, w, h);
+    // purple city glow rising off the skyline
+    const cg = sky.createLinearGradient(0, horizon - h * 0.32, 0, horizon);
+    cg.addColorStop(0, 'rgba(120,60,190,0)');
+    cg.addColorStop(0.7, 'rgba(120,60,190,0.12)');
+    cg.addColorStop(1, 'rgba(170,90,220,0.26)');
+    sky.fillStyle = cg;
+    sky.fillRect(0, horizon - h * 0.32, w, h * 0.32);
+
+    for (const s of state.stars) {
+      const a = s.a * (0.65 + 0.35 * Math.sin(t * s.f + s.p));
+      sky.fillStyle = `rgba(210,225,255,${a.toFixed(3)})`;
+      sky.beginPath();
+      sky.arc(s.x * w, s.y * h, s.r * dpr, 0, 6.283);
+      sky.fill();
+    }
+
+    const sl = state.skyline;
+    if (sl) {
+      sky.drawImage(sl.canvas, 0, 0);
+      // faint reflection on the water below the horizon
+      sky.save();
+      sky.globalAlpha = 0.16;
+      sky.translate(0, sl.horizon * 2);
+      sky.scale(1, -1);
+      sky.drawImage(sl.canvas, 0, sl.horizon - (h - sl.horizon), w, h - sl.horizon, 0, sl.horizon - (h - sl.horizon), w, h - sl.horizon);
+      sky.restore();
+      // red aviation lights on the tallest roofs
+      for (const b of sl.beacons) {
+        const on = 0.5 + 0.5 * Math.sin(t * 2.2 + b.p);
+        if (on < 0.35) continue;
+        const r = 2.2 * dpr;
+        const gl2 = sky.createRadialGradient(b.x, b.y, 0, b.x, b.y, r * 4);
+        gl2.addColorStop(0, `rgba(255,70,60,${0.9 * on})`);
+        gl2.addColorStop(1, 'rgba(255,70,60,0)');
+        sky.fillStyle = gl2;
+        sky.fillRect(b.x - r * 4, b.y - r * 4, r * 8, r * 8);
+      }
+    }
+
+    const padY = h * 0.935;
+    const pg = sky.createRadialGradient(w / 2, padY, 0, w / 2, padY, w * 0.42);
+    pg.addColorStop(0, 'rgba(120,160,255,0.10)');
+    pg.addColorStop(1, 'rgba(120,160,255,0)');
+    sky.fillStyle = pg;
+    sky.fillRect(0, horizon, w, h - horizon);
+  }
+
+  // ---------- Image sampling ----------
+  function sampleImage(src, cols, rows) {
+    const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height;
+    const mid = document.createElement('canvas');
+    mid.width = Math.max(cols, Math.min(sw, cols * 4)); mid.height = Math.max(rows, Math.min(sh, rows * 4));
+    const mx = mid.getContext('2d');
+    mx.imageSmoothingQuality = 'high';
+    mx.drawImage(src, 0, 0, mid.width, mid.height);
+    const c = document.createElement('canvas');
+    c.width = cols; c.height = rows;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(mid, 0, 0, cols, rows);
+    const d = x.getImageData(0, 0, cols, rows).data;
+    const n = cols * rows;
+    const raw = new Float32Array(n);
+    const alpha = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      raw[i] = (0.2126 * d[i * 4] + 0.7152 * d[i * 4 + 1] + 0.0722 * d[i * 4 + 2]) / 255;
+      alpha[i] = d[i * 4 + 3] / 255;
+    }
+
+    // Subject mask: segmentation model if we have one, else remove a plain backdrop
+    if (state.mask) {
+      const mc = document.createElement('canvas');
+      mc.width = cols; mc.height = rows;
+      const mx2 = mc.getContext('2d', { willReadFrequently: true });
+      mx2.imageSmoothingQuality = 'high';
+      mx2.drawImage(state.mask, 0, 0, cols, rows);
+      const md = mx2.getImageData(0, 0, cols, rows).data;
+      for (let i = 0; i < n; i++) alpha[i] *= md[i * 4 + 3] / 255;
+    }
+    if (!state.mask && state.cutout) removeBackdrop(d, cols, rows, alpha);
+    // Did we actually isolate a subject? If it still fills most of the photo's border, no.
+    let borderHits = 0, borderN = 0;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      if (r && c && r < rows - 1 && c < cols - 1) continue;
+      borderN++; if (alpha[r * cols + c] > 0.5) borderHits++;
+    }
+    const cut = !!state.mask || borderHits / borderN < 0.5;
+
+    // Edge fade: drones thin out towards where the photo ends (long fade at the bottom,
+    // where shoulders are usually cut off by the frame) so there is never a straight edge.
+    const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+    const fade = new Float32Array(n);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const ex = Math.min(c, cols - 1 - c) / cols, et = r / rows, eb = (rows - 1 - r) / rows;
+        let f = ss(0, 0.07, ex) * ss(0, 0.05, et) * ss(0, 0.18, eb);
+        if (!cut) {
+          // nothing was cut out: dissolve into an oval instead of a rectangle
+          const dx = (c + 0.5) / cols * 2 - 1, dy = (r + 0.5) / rows * 2 - 1;
+          f = ss(1.08, 0.7, Math.hypot(dx, dy));
+        }
+        fade[r * cols + c] = f;
+      }
+    }
+
+    // Auto-levels on the subject only (2nd–98th percentile)
+    const fg = [];
+    for (let i = 0; i < n; i++) if (alpha[i] > 0.5) fg.push(raw[i]);
+    const pool = fg.length > 30 ? fg : Array.from(raw);
+    pool.sort((a, b) => a - b);
+    const lo = pool[Math.floor(pool.length * 0.02)], hi = pool[Math.floor(pool.length * 0.98)];
+    const span = Math.max(0.05, hi - lo);
+    const lum = new Float32Array(n);
+    for (let i = 0; i < n; i++) lum[i] = Math.min(1, Math.max(0, (raw[i] - lo) / span)) * alpha[i];
+    return { lum, rgb: d, alpha, fade };
+  }
+
+  // Fallback background removal: if the photo's border is a fairly even colour,
+  // flood-fill from the edges through similar colours and treat that as sky.
+  function removeBackdrop(d, cols, rows, alpha) {
+    const border = [];
+    for (let c = 0; c < cols; c++) border.push(c, (rows - 1) * cols + c);
+    for (let r = 1; r < rows - 1; r++) border.push(r * cols, r * cols + cols - 1);
+    const mean = [0, 0, 0];
+    for (const i of border) for (let k = 0; k < 3; k++) mean[k] += d[i * 4 + k] / 255 / border.length;
+    let varSum = 0;
+    for (const i of border) for (let k = 0; k < 3; k++) varSum += (d[i * 4 + k] / 255 - mean[k]) ** 2;
+    if (Math.sqrt(varSum / border.length) > 0.2) return false; // busy background: leave it
+    const dist = (i) => Math.hypot(d[i * 4] / 255 - mean[0], d[i * 4 + 1] / 255 - mean[1], d[i * 4 + 2] / 255 - mean[2]);
+    const bg = new Uint8Array(cols * rows);
+    const queue = border.filter((i) => dist(i) < 0.22);
+    for (const i of queue) bg[i] = 1;
+    while (queue.length) {
+      const i = queue.pop(), c = i % cols, r = (i - c) / cols;
+      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nc = c + dc, nr = r + dr;
+        if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
+        const j = nr * cols + nc;
+        if (!bg[j] && dist(j) < 0.22) { bg[j] = 1; queue.push(j); }
+      }
+    }
+    for (let i = 0; i < bg.length; i++) if (bg[i]) alpha[i] = 0;
+    return true;
+  }
+
+  // ---------- Subject segmentation (MediaPipe, runs in the browser) ----------
+  const MP_VERSION = '0.10.14';
+  const MP_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}`;
+  const MP_MODEL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite';
+  let segmenterPromise = null;
+  function getSegmenter() {
+    if (!segmenterPromise) {
+      segmenterPromise = (async () => {
+        const vision = await import(`${MP_BASE}/vision_bundle.mjs`);
+        const files = await vision.FilesetResolver.forVisionTasks(`${MP_BASE}/wasm`);
+        return vision.ImageSegmenter.createFromOptions(files, {
+          baseOptions: { modelAssetPath: MP_MODEL, delegate: 'CPU' },
+          runningMode: 'IMAGE', outputConfidenceMasks: true, outputCategoryMask: false,
+        });
+      })().catch((e) => { console.warn('[drone-show] segmentation unavailable, using fallback', e); return null; });
+    }
+    return segmenterPromise;
+  }
+
+  async function computeMask(src) {
+    const seg = await Promise.race([getSegmenter(), new Promise((r) => setTimeout(() => r(null), 15000))]);
+    if (!seg) return null;
+    try {
+      const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height;
+      const k = Math.min(1, 768 / Math.max(sw, sh));
+      const c = document.createElement('canvas');
+      c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+      c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+      const res = seg.segment(c);
+      const masks = res.confidenceMasks || [];
+      const m = masks[masks.length > 1 ? 1 : 0];
+      if (!m) { res.close?.(); return null; }
+      const w = m.width, h = m.height;
+      const conf = m.getAsFloat32Array().slice();
+      res.close?.();
+      // Make sure "1" means subject: the border should be mostly background
+      let edgeSum = 0, edgeN = 0, centerSum = 0, centerN = 0;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const v = conf[y * w + x];
+        if (x < 2 || y < 2 || x >= w - 2) { edgeSum += v; edgeN++; }
+        else if (Math.abs(x - w / 2) < w / 5 && Math.abs(y - h / 2) < h / 5) { centerSum += v; centerN++; }
+      }
+      if (edgeSum / edgeN > centerSum / centerN) for (let i = 0; i < conf.length; i++) conf[i] = 1 - conf[i];
+      let fg = 0;
+      for (const v of conf) if (v > 0.5) fg++;
+      console.info(`[drone-show] subject covers ${(100 * fg / conf.length).toFixed(1)}% of the photo`);
+      if (fg / conf.length < 0.03) return null; // nobody found
+      const mc = document.createElement('canvas');
+      mc.width = w; mc.height = h;
+      const mx = mc.getContext('2d');
+      const id = mx.createImageData(w, h);
+      for (let i = 0; i < conf.length; i++) {
+        const t = Math.min(1, Math.max(0, (conf[i] - 0.12) / 0.4));
+        id.data[i * 4] = id.data[i * 4 + 1] = id.data[i * 4 + 2] = 255;
+        id.data[i * 4 + 3] = Math.round(t * t * (3 - 2 * t) * 255);
+      }
+      mx.putImageData(id, 0, 0);
+      // grow the mask a little so hair edges, ears and shoulders aren't clipped
+      const grown = document.createElement('canvas');
+      grown.width = w; grown.height = h;
+      const gx = grown.getContext('2d');
+      gx.filter = `blur(${Math.max(2, Math.round(w / 90))}px)`;
+      gx.drawImage(mc, 0, 0);
+      gx.drawImage(mc, 0, 0);
+      gx.filter = 'none';
+      gx.drawImage(mc, 0, 0);
+      return grown;
+    } catch (e) {
+      console.warn('[drone-show] segmentation failed, using fallback', e);
+      return null;
+    }
+  }
+
+  function paletteColor(kind, l, r, g, b) {
+    if (kind === 'classic') { const k = 0.55 + 0.45 * l; return [1 * k, 0.9 * k, 0.74 * k]; }
+    if (kind === 'ice') return [0.3 + 0.6 * l, 0.55 + 0.42 * l, 1.0];
+    if (kind === 'ember') {
+      const stops = [[0.9, 0.2, 0.42], [1, 0.5, 0.15], [1, 0.92, 0.6]];
+      const t = l * 2, i = Math.min(1, Math.floor(t)), f = t - i;
+      return stops[i].map((v, k) => v + (stops[i + 1][k] - v) * f);
+    }
+    // photo colours, saturated and lifted so they read as lights in the dark
+    r /= 255; g /= 255; b /= 255;
+    const gray = (r + g + b) / 3;
+    const c = [r, g, b].map((v) => gray + (v - gray) * 1.6);
+    const mx = Math.max(0.001, ...c);
+    const target = 0.5 + 0.5 * l;
+    return c.map((v) => Math.min(1, Math.max(0.06, (v / mx) * target)));
+  }
+
+  // ---------- Formation: one drone per lit grid cell ----------
+  function buildFormation() {
+    const { W, H, dpr } = state;
+    const v = VARIANTS[state.variant];
+    const src = state.source;
+    const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height;
+    const aspect = sh / sw;
+    const name = state.name.trim().toUpperCase();
+
+    const top = H * 0.07;
+    const bottom = H * (name ? 0.64 : 0.74);
+    const availW = W * 0.9, availH = bottom - top;
+
+    let cols = W < 640 ? 52 : W < 1100 ? 72 : 84;
+    let rows = Math.max(6, Math.round(cols * aspect));
+    let spacing = Math.min(availW / cols, availH / rows);
+    if (spacing < MIN_SPACING) {
+      cols = Math.max(16, Math.floor(cols * (spacing / MIN_SPACING)));
+      rows = Math.max(6, Math.round(cols * aspect));
+      spacing = Math.min(availW / cols, availH / rows);
+    }
+    const x0 = (W - cols * spacing) / 2 + spacing / 2;
+    const y0 = top + (availH - rows * spacing) / 2 + spacing / 2;
+
+    const { lum, rgb, alpha, fade } = sampleImage(src, cols, rows);
+    const hash = (c, r) => { const h = Math.sin(c * 127.1 + r * 311.7) * 43758.5453; return h - Math.floor(h); };
+    const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+    const pts = []; // flat [x, y, r, g, b, size]
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const i = r * cols + c;
+        const f = fade[i];
+        if (hash(c, r) > Math.pow(f, 0.8)) continue; // dissolve towards the edges
+        let l = lum[i];
+        if (l < 0.12) {
+          // dark parts of the subject (hair, clothes) get sparse, dim drones instead of nothing
+          const inside = (state.mask || state.cutout) && alpha[i] > 0.6;
+          if (!inside || BAYER[(r % 4) * 4 + (c % 4)] / 16 > 0.3 + l * 2) continue;
+          l = 0.14;
+        }
+        const col = paletteColor(v.palette, l, rgb[i * 4], rgb[i * 4 + 1], rgb[i * 4 + 2]).map((x) => x * (0.45 + 0.55 * f));
+        // depth: a dome (face bulges toward the viewer) plus relief from brightness
+        const dx = (c + 0.5 - cols / 2) / (cols / 2), dy = (r + 0.5 - rows / 2) / (rows / 2);
+        const dome = Math.sqrt(Math.max(0, 1 - 0.85 * (dx * dx + dy * dy)));
+        pts.push((x0 + c * spacing) * dpr, (y0 + r * spacing) * dpr, col[0], col[1], col[2], (0.45 + 0.55 * l) * (0.6 + 0.4 * f), 0.6 * dome + 0.4 * l);
+      }
+    }
+
+    // Name: render text offscreen, drop one drone on each lit grid point
+    if (name) {
+      const zoneTop = bottom + H * 0.015, zoneBot = H * 0.75;
+      let size = Math.min((zoneBot - zoneTop) * 0.9, 110);
+      const fontFor = (s) => `900 ${s}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+      const meas = document.createElement('canvas').getContext('2d');
+      const spaced = name.split('').join(' ');
+      meas.font = fontFor(size);
+      let tw = meas.measureText(spaced).width;
+      if (tw > W * 0.86) { size *= (W * 0.86) / tw; meas.font = fontFor(size); tw = meas.measureText(spaced).width; }
+      const nc = document.createElement('canvas');
+      nc.width = Math.ceil(tw + 8); nc.height = Math.ceil(size * 1.2);
+      const nx = nc.getContext('2d', { willReadFrequently: true });
+      nx.font = fontFor(size);
+      nx.fillStyle = '#fff';
+      nx.textBaseline = 'middle';
+      nx.fillText(spaced, 4, nc.height / 2);
+      const data = nx.getImageData(0, 0, nc.width, nc.height).data;
+      const step = Math.max(4, Math.min(spacing * 0.75, size / 11));
+      const ox = (W - nc.width) / 2, oy = (zoneTop + zoneBot) / 2 - nc.height / 2;
+      for (let y = step / 2; y < nc.height; y += step) {
+        for (let x = step / 2; x < nc.width; x += step) {
+          if (data[(Math.floor(y) * nc.width + Math.floor(x)) * 4 + 3] > 140) {
+            pts.push((ox + x) * dpr, (oy + y) * dpr, ...v.nameColor, 0.85, 0.35);
+          }
+        }
+      }
+    }
+
+    state.pointSize = spacing * dpr * 1.0;
+    state.globe = [W / 2 * dpr, (top + bottom) / 2 * dpr, Math.min(availW, bottom - top, 520) * 0.42 * dpr];
+    state.meta = { cols, rows };
+    return pts;
+  }
+
+  function buildAscii() {
+    const src = state.source;
+    const v = VARIANTS[state.variant];
+    const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height;
+    const cols = state.W < 640 ? 70 : 120;
+    const rows = Math.max(8, Math.round(cols * (sh / sw) * CHAR_ASPECT));
+    const { lum } = sampleImage(src, cols, rows);
+    const ramp = v.ramp;
+    let out = '';
+    for (let r = 0; r < rows; r++) {
+      let line = '';
+      for (let c = 0; c < cols; c++) line += ramp[Math.min(ramp.length - 1, Math.floor(lum[r * cols + c] * ramp.length))];
+      out += line.replace(/\s+$/, '') + '\n';
+    }
+    state.ascii = out;
+    state.asciiSize = { cols, rows };
+  }
+
+  // ---------- Show ----------
+  function uploadFormation(pts, mode) {
+    const { W, H, dpr } = state;
+    const F = 7;
+    const n = pts.length / F;
+    // sort by target x so ground slots / morph partners line up left-to-right
+    const idx = new Uint32Array(n);
+    for (let i = 0; i < n; i++) idx[i] = i;
+    idx.sort((a, b) => pts[a * F] - pts[b * F]);
+
+    const data = new Float32Array(n * STRIDE);
+    const targets = new Float32Array(n * 2);
+    const w = W * dpr, h = H * dpr;
+    const padX0 = w * 0.1, padW = w * 0.8, padY0 = h * 0.905, padH = h * 0.06;
+    const gcols = Math.max(1, Math.ceil(Math.sqrt((n * padW) / padH)));
+    const grows = Math.max(1, Math.ceil(n / gcols));
+    const prev = state.prevTargets;
+    const pn = prev ? prev.length / 2 : 0;
+    const morph = mode === 1 && pn > 0;
+
+    const globe = globeSlots(n);
+    for (let k = 0; k < n; k++) {
+      const i = idx[k], o = k * STRIDE;
+      let sx, sy, order;
+      if (morph) {
+        const j = Math.min(pn - 1, Math.floor((k * pn) / n));
+        sx = prev[j * 2]; sy = prev[j * 2 + 1];
+        order = Math.random();
+      } else {
+        const col = Math.floor(k / grows), row = k % grows;
+        sx = padX0 + ((col + 0.5) / gcols) * padW;
+        sy = padY0 + ((row + 0.5) / grows) * padH;
+        // waves of take-off from the centre of the pad outward
+        order = Math.min(1, Math.abs(col / gcols - 0.5) * 2 * 0.8 + Math.random() * 0.2);
+      }
+      data[o] = sx; data[o + 1] = sy;
+      data[o + 2] = pts[i * F]; data[o + 3] = pts[i * F + 1];
+      data[o + 4] = pts[i * F + 2]; data[o + 5] = pts[i * F + 3]; data[o + 6] = pts[i * F + 4];
+      data[o + 7] = order; data[o + 8] = Math.random(); data[o + 9] = pts[i * F + 5];
+      const g = globe[k];
+      data[o + 10] = g[0]; data[o + 11] = g[1]; data[o + 12] = g[2];
+      data[o + 13] = pts[i * F + 6];
+      targets[k * 2] = pts[i * F]; targets[k * 2 + 1] = pts[i * F + 1];
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, droneBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    state.count = n;
+    state.prevTargets = targets;
+    state.mode = morph ? 1 : 0;
+  }
+
+  // Spread n drones evenly over a sphere (Fibonacci lattice) for the spinning globe.
+  function globeSlots(n) {
+    const slots = [];
+    for (let k = 0; k < n; k++) {
+      const y = 1 - (2 * (k + 0.5)) / n, r = Math.sqrt(1 - y * y), a = k * 2.399963229728653;
+      slots.push([Math.cos(a) * r, y, Math.sin(a) * r]);
+    }
+    // shuffle so the swarm swirls in from everywhere rather than in bands
+    for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [slots[i], slots[j]] = [slots[j], slots[i]]; }
+    return slots;
+  }
+
+  // mode: 'launch' (from the pad), 'morph' (from current formation), 'instant' (already formed)
+  function startShow(mode = 'launch') {
+    if (!state.source) return;
+    const pts = buildFormation();
+    uploadFormation(pts, mode === 'morph' ? 1 : 0);
+    state.start = performance.now() - (mode === 'instant' ? (LAUNCH_END + 1) * 1000 : 0);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    buildAscii();
+    if (!ui.ascii.classList.contains('hidden')) renderAscii();
+    const m = state.meta;
+    ui.hudStats.textContent = `${state.count.toLocaleString()} drones · ${m.cols}×${m.rows} grid · ${VARIANTS[state.variant].name}`;
+    ui.welcome.classList.add('hidden');
+    ui.bar.classList.remove('hidden');
+    ui.switcher.classList.remove('hidden');
+    ui.hud.classList.remove('hidden');
+  }
+
+  function setVariant(i) {
+    state.variant = (i + VARIANTS.length) % VARIANTS.length;
+    document.querySelectorAll('.variant-pill').forEach((b) =>
+      b.classList.toggle('active', Number(b.dataset.variantIndex) === state.variant));
+    if (state.source) startShow('morph');
+  }
+
+  // ---------- Render loop ----------
+  // ?t=8 pins the show clock (handy for screenshots and debugging)
+  const qs = new URLSearchParams(location.search);
+  const FIXED_T = qs.has('t') ? Number(qs.get('t')) : null;
+
+  function frame(now) {
+    const t = FIXED_T ?? (now - state.start) / 1000;
+    drawSky(now / 1000);
+    if (state.count) {
+      const end = state.mode === 1 ? MORPH_END : LAUNCH_END;
+      const inFlight = t > (state.mode === 1 ? 0 : T.preflight) && t < end + 0.4;
+      if (inFlight && FIXED_T == null) {
+        fadeTrails(0.22); // leave light trails behind moving drones
+      } else {
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      }
+      useDrones();
+      gl.uniform1f(loc.u_time, t);
+      gl.uniform1f(loc.u_mode, state.mode);
+      gl.uniform1f(loc.u_size, state.pointSize);
+      gl.uniform1f(loc.u_dpr, state.dpr);
+      gl.uniform2f(loc.u_res, glCanvas.width, glCanvas.height);
+      gl.uniform3f(loc.u_globe, ...state.globe);
+      gl.drawArrays(gl.POINTS, 0, state.count);
+
+      let phase;
+      if (state.mode === 1) phase = t < end ? 'Re-forming' : 'Live';
+      else if (t < T.preflight) phase = 'Pre-flight check';
+      else if (t < T.preflight + T.liftSpread) phase = 'Takeoff';
+      else if (t < GLOBE_END - T.globeHold) phase = 'Forming the globe';
+      else if (t < GLOBE_END) phase = 'Globe spin';
+      else if (t < end) phase = 'Flying into formation';
+      else phase = 'Live';
+      if (ui.hudPhase.textContent !== phase) ui.hudPhase.textContent = phase;
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- ASCII panel ----------
+  function renderAscii() {
+    const { cols, rows } = state.asciiSize;
+    ui.asciiPre.textContent = state.ascii;
+    const body = ui.asciiPre.parentElement;
+    const bw = body.clientWidth - 32, bh = body.clientHeight - 22;
+    const fs = Math.max(4, Math.min(bw / (cols * CHAR_ASPECT), bh / rows));
+    ui.asciiPre.style.fontSize = fs.toFixed(2) + 'px';
+    const pal = VARIANTS[state.variant].palette;
+    ui.asciiPre.style.color = pal === 'ice' ? '#bfe3ff' : pal === 'ember' ? '#ffc98a' : '#e9edf7';
+  }
+  function toggleAscii(show = ui.ascii.classList.contains('hidden')) {
+    if (!state.source) return;
+    ui.ascii.classList.toggle('hidden', !show);
+    ui.asciiBtn.classList.toggle('on', show);
+    if (show) renderAscii();
+  }
+  function download(blob, filename) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+  const slug = () => (state.name || 'portrait').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'portrait';
+
+  // ---------- Loading images ----------
+  function loadFile(file) {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) { toast('That file isn’t an image. Try a JPG or PNG.'); return; }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => usePhoto(img);
+    img.onerror = () => toast('Couldn’t read that image. HEIC usually doesn’t open in browsers, so try a JPG or PNG.', 4200);
+    img.src = url;
+  }
+
+  let loadToken = 0;
+  async function usePhoto(img) {
+    const token = ++loadToken;
+    toggleAscii(false);
+    ui.welcome.classList.add('hidden');
+    ui.hud.classList.remove('hidden');
+    ui.hudPhase.textContent = 'Cutting you out of the background';
+    toast('Cutting out the background…', 8000);
+    const mask = await computeMask(img);
+    if (token !== loadToken) return; // a newer photo arrived meanwhile
+    ui.toast.classList.remove('show');
+    state.source = img;
+    state.mask = mask;
+    state.cutout = true;
+    state.prevTargets = null;
+    startShow('launch');
+    if (!state.name) setTimeout(() => toast('Press N to fly your name under the portrait', 3200), (LAUNCH_END + 1) * 1000);
+  }
+
+  function demoImage() {
+    const s = 640, c = document.createElement('canvas');
+    c.width = c.height = s;
+    const x = c.getContext('2d');
+    x.fillStyle = '#000'; x.fillRect(0, 0, s, s);
+    const g = x.createRadialGradient(s * 0.42, s * 0.4, s * 0.05, s * 0.5, s * 0.5, s * 0.36);
+    g.addColorStop(0, '#fff7e0'); g.addColorStop(0.6, '#e9d7a8'); g.addColorStop(1, '#6d5a3a');
+    x.fillStyle = g;
+    x.beginPath(); x.arc(s / 2, s / 2, s * 0.34, 0, 6.283); x.fill();
+    const craters = [[0.38, 0.36, 0.06], [0.6, 0.42, 0.045], [0.5, 0.62, 0.075], [0.65, 0.63, 0.03], [0.33, 0.56, 0.035], [0.47, 0.44, 0.025]];
+    for (const [cx, cy, r] of craters) {
+      const cg = x.createRadialGradient(cx * s - r * s * 0.3, cy * s - r * s * 0.3, 0, cx * s, cy * s, r * s);
+      cg.addColorStop(0, 'rgba(90,70,40,.85)'); cg.addColorStop(1, 'rgba(160,130,80,.1)');
+      x.fillStyle = cg;
+      x.beginPath(); x.arc(cx * s, cy * s, r * s, 0, 6.283); x.fill();
+    }
+    const sg = x.createLinearGradient(s * 0.3, 0, s * 0.95, 0);
+    sg.addColorStop(0, 'rgba(0,0,30,0)'); sg.addColorStop(1, 'rgba(0,0,30,.85)');
+    x.globalCompositeOperation = 'source-atop';
+    x.fillStyle = sg; x.fillRect(0, 0, s, s);
+    x.globalCompositeOperation = 'source-over';
+    return c;
+  }
+
+  // ---------- Name ----------
+  function openName() {
+    ui.popover.classList.remove('hidden');
+    ui.nameInput.value = state.name;
+    ui.nameInput.focus();
+    ui.nameInput.select();
+  }
+  function commitName() {
+    const next = ui.nameInput.value.trim().slice(0, 24);
+    ui.popover.classList.add('hidden');
+    if (next === state.name) return;
+    state.name = next;
+    if (state.source) startShow('morph');
+  }
+
+  // ---------- Save ----------
+  function savePNG() {
+    if (!state.count) return;
+    const out = document.createElement('canvas');
+    out.width = skyCanvas.width; out.height = skyCanvas.height;
+    const x = out.getContext('2d');
+    x.drawImage(skyCanvas, 0, 0);
+    x.drawImage(glCanvas, 0, 0);
+    x.font = `${11 * state.dpr}px ${MONO}`;
+    x.fillStyle = 'rgba(160,175,210,.55)';
+    x.textAlign = 'right';
+    x.fillText(`${state.count.toLocaleString()} DRONES`, out.width - 16 * state.dpr, out.height - 14 * state.dpr);
+    out.toBlob((blob) => { download(blob, `drone-show-${slug()}.png`); toast('Saved PNG'); }, 'image/png');
+  }
+
+  // ---------- Events ----------
+  $('#welcome-upload').addEventListener('click', () => ui.file.click());
+  $('#welcome-demo').addEventListener('click', () => {
+    loadToken++;
+    state.source = demoImage();
+    state.mask = null;
+    state.cutout = false;
+    state.prevTargets = null;
+    if (!state.name) state.name = 'Luna';
+    startShow('launch');
+  });
+  ui.file.addEventListener('change', () => { loadFile(ui.file.files[0]); ui.file.value = ''; });
+  $('#btn-photo').addEventListener('click', () => ui.file.click());
+  $('#btn-variant').addEventListener('click', () => setVariant(state.variant + 1));
+  $('#btn-name').addEventListener('click', () => (ui.popover.classList.contains('hidden') ? openName() : commitName()));
+  ui.asciiBtn.addEventListener('click', () => toggleAscii());
+  $('#btn-replay').addEventListener('click', () => { toggleAscii(false); startShow('launch'); });
+  $('#btn-save').addEventListener('click', savePNG);
+  $('#name-done').addEventListener('click', commitName);
+  $('#ascii-close').addEventListener('click', () => toggleAscii(false));
+  $('#ascii-copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(state.ascii); toast('ASCII portrait copied'); }
+    catch { toast('Copy was blocked here. Use Save .txt instead.'); }
+  });
+  $('#ascii-save').addEventListener('click', () => download(new Blob([state.ascii], { type: 'text/plain' }), `ascii-${slug()}.txt`));
+  ui.nameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') commitName();
+    if (e.key === 'Escape') ui.popover.classList.add('hidden');
+    e.stopPropagation();
+  });
+  ui.switcher.addEventListener('click', (e) => {
+    const b = e.target.closest('.variant-pill');
+    if (b) setVariant(Number(b.dataset.variantIndex));
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === 'u') ui.file.click();
+    else if (!state.source) return;
+    else if (k === 'v') setVariant(state.variant + 1);
+    else if (k === 'n') { e.preventDefault(); openName(); }
+    else if (k === 'a') toggleAscii();
+    else if (k === 'escape') toggleAscii(false);
+    else if (k === 'r') { toggleAscii(false); startShow('launch'); }
+    else if (k === 's') savePNG();
+    else if (k >= '1' && k <= String(VARIANTS.length)) setVariant(Number(k) - 1);
+  });
+
+  // drag & drop
+  let dragDepth = 0;
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  window.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; ui.drop.classList.remove('hidden'); });
+  window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+  window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) ui.drop.classList.add('hidden'); });
+  window.addEventListener('drop', (e) => {
+    e.preventDefault(); dragDepth = 0; ui.drop.classList.add('hidden');
+    loadFile(e.dataTransfer.files[0]);
+  });
+  window.addEventListener('paste', (e) => {
+    const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/'));
+    if (item) loadFile(item.getAsFile());
+  });
+
+  let resizeTimer;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      resizeCanvases();
+      if (state.source) { state.prevTargets = null; startShow('instant'); }
+    }, 180);
+  });
+
+  resizeCanvases();
+  requestAnimationFrame(frame);
+  if (qs.has('style')) state.variant = Math.max(0, Math.min(VARIANTS.length - 1, Number(qs.get('style')) || 0));
+  if (qs.has('demo')) { setVariant(state.variant); $('#welcome-demo').click(); }
+  if (qs.has('src')) { const img = new Image(); img.onload = () => usePhoto(img); img.src = qs.get('src'); }
+  if (qs.has('ascii')) toggleAscii(true);
+  // warm up the segmentation model in the background so uploads feel instant
+  (window.requestIdleCallback || setTimeout)(() => getSegmenter());
+})();
+</script>
+</body>
+</html>
